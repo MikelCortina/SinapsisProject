@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4e68d912ee720804f899e6ff21cade23, type: 3}
+  m_Name: Ambiente
+  m_EditorClassIdentifier: Assembly-CSharp::Sinapsis.AmbientProfile
+  settings:
+    horizon: 1
+    zenith: 0.005
+    nadir: 0.005
+    coreWidth: 0.035
+    haloAmount: 1
+    haloUp: 0.0125
+    haloDown: 0.01
+    horizonOffset: 0
+    noiseAmount: 0
+    noiseScale: 10
+    noiseSpeed: 0.2
+    noiseStretch: 8
+    exposure: 1.4
+    dither: 6
+    fogDensity: 0.002
+    fogStart: 250
+    fogEnd: 1500
+    fogMaxOpacity: 0.5
+    fogGray: 1
+    silhouetteAmount: 0.8
+    silhouetteTone: 0.4
+    silhouetteLift: 0
+    silhouetteStart: 150
+    silhouetteEnd: 900
+    haloInFront: 0
+    glowOcclusion: 32
+    glareAmount: 1
+    glareWidth: 1
+    glareStart: 9000
+    glareEnd: 10000
+    ambientGray: 0.45

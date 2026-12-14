@@ -1,0 +1,734 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.Rendering.Universal;
+
+namespace Sinapsis
+{
+    /// <summary>
+    /// Visor de la cápsula. Cuando el jugador está cerca y lo mira, pulsa E: el visor baja hasta
+    /// su cara como si se lo pusiera, la imagen se funde a negro y se pasa a la cámara exterior de
+    /// la cápsula, vista como una cinta VHS en blanco y negro. E otra vez para quitárselo.
+    ///
+    /// Si la cápsula tiene el brazo lateral (Visor_Brazo_2, Visor_Brazo_3), el visor sale primero de la
+    /// pared hacia el centro del pasillo, con el brazo estirándose, y luego baja lo que falte hasta los ojos.
+    ///
+    /// Va en el objeto del visor. Si en la escena no hay ninguno, se añade solo al darle a Play
+    /// (busca el objeto "Visor" y crea "CamaraExterior" delante de la cápsula).
+    /// </summary>
+    public class VisorVHS : MonoBehaviour, IInteractuable
+    {
+        [Header("Referencias (vacías = se buscan solas)")]
+        public FirstPersonPlayer player;
+        [Tooltip("Cámara de la cabeza del jugador.")]
+        public Transform head;
+        [Tooltip("Cámara exterior de la cápsula. Si falta, se crea delante de la cápsula.")]
+        public Camera exteriorCamera;
+        [Tooltip("Shader 'Sinapsis/VHS Blanco y Negro'.")]
+        public Shader vhsShader;
+
+        [Header("Interacción")]
+        [Tooltip("Distancia máxima (m) entre la cabeza y el visor para poder ponérselo.")]
+        public float interactDistance = 2.5f;
+        [Tooltip("Ángulo máximo (grados) entre hacia dónde miras y el visor.")]
+        [Range(5f, 90f)] public float lookAngle = 40f;
+
+        [Header("Animación (bajada vertical, como un periscopio)")]
+        [Tooltip("Segundos que tarda el visor en bajar hasta los ojos.")]
+        public float putOnDuration = 2.2f;
+        [Tooltip("Segundos que tarda en volver a subir.")]
+        public float takeOffDuration = 1.8f;
+        [Tooltip("Segundos de estática al entrar / salir de la cámara.")]
+        public float staticDuration = 0.6f;
+        [Tooltip("Distancia extra (m) entre la parte delantera del visor y el ojo al final.")]
+        public float eyeGap = 0.02f;
+        [Tooltip("Rebote al llegar abajo / arriba, en fracción del recorrido (0 = sin rebote).")]
+        [Range(0f, 0.1f)] public float endBounce = 0.02f;
+
+        [Header("Brazo lateral")]
+        [Tooltip("Metros que sale el brazo de la pared. 0 = hasta el centro del pasillo.")]
+        public float armExtension = 0f;
+
+        [Header("Cable")]
+        [Tooltip("Material del cable que se estira al bajar. Vacío = el del conector del visor.")]
+        public Material cableMaterial;
+        [Tooltip("Radio del cable (m).")]
+        public float cableRadius = 0.03f;
+        [Tooltip("Cuánto se mete el cable por arriba en el poste (m), para que no se vea el corte.")]
+        public float cableOverlap = 0.05f;
+
+        [Header("Cámara exterior")]
+        [Tooltip("Alto en píxeles de la imagen de la cámara (VHS ≈ 240).")]
+        [Range(120, 576)] public int verticalResolution = 240;
+        [Tooltip("Proporción de la imagen de la cámara (1 = cuadrada, 1,333 = 4:3). Ocupa todo el alto; los lados quedan en negro.")]
+        public float feedAspect = 1f;
+        [Tooltip("Margen negro alrededor de la imagen, en fracción del alto de la pantalla.")]
+        [Range(0f, 0.2f)] public float feedMargin = 0f;
+        [Tooltip("Redondeo de las esquinas de la imagen (fracción del alto).")]
+        [Range(0f, 0.2f)] public float feedCorner = 0f;
+        [Tooltip("Brillo del borde fino alrededor de la imagen (0 = sin borde).")]
+        [Range(0f, 1f)] public float feedFrame = 0f;
+        [Tooltip("Muestra también los textos de cámara (CAM, contador de cinta, SP). Si no, solo el punto rojo de grabación.")]
+        public bool showOsdText = false;
+        [Tooltip("Tamaño del punto rojo de grabación (fracción del alto de la imagen).")]
+        [Range(0f, 0.1f)] public float recDotSize = 0.045f;
+        public Color recDotColor = new Color(0.95f, 0.05f, 0.05f, 1f);
+
+        static Texture2D s_Dot;
+
+        /// <summary>Círculo blanco con borde suavizado, para el punto de grabación.</summary>
+        static Texture2D DotTexture()
+        {
+            if (s_Dot != null) return s_Dot;
+            const int n = 64;
+            s_Dot = new Texture2D(n, n, TextureFormat.RGBA32, false) { hideFlags = HideFlags.DontSave, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[n * n];
+            float r = n * 0.5f - 1f;
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    float dist = Vector2.Distance(new Vector2(x + 0.5f, y + 0.5f), new Vector2(n * 0.5f, n * 0.5f));
+                    byte a = (byte)(Mathf.Clamp01(r - dist + 0.5f) * 255f);
+                    px[y * n + x] = new Color32(255, 255, 255, a);
+                }
+            s_Dot.SetPixels32(px);
+            s_Dot.Apply();
+            return s_Dot;
+        }
+
+        [Header("Imagen VHS")]
+        [Range(0.5f, 3f)] public float contrast = 1.7f;
+        [Range(-0.5f, 0.5f)] public float brightness = 0.02f;
+        [Range(0f, 1f)] public float noise = 0.14f;
+        [Range(0f, 1f)] public float scanlines = 0.3f;
+        [Range(0f, 0.02f)] public float jitter = 0.0025f;
+        [Range(0f, 1f)] public float tracking = 0.7f;
+        [Range(0f, 3f)] public float vignette = 1.1f;
+        [Range(0f, 4f)] public float blur = 1.3f;
+        [Tooltip("Texto de la cámara (arriba a la derecha).")]
+        public string cameraLabel = "CAM-01  EXT";
+
+        enum State { Idle, PuttingOn, StaticIn, Viewing, StaticOut, TakingOff }
+        State _state = State.Idle;
+        float _t;
+
+        Vector3 _restPos;
+        Quaternion _restRot;
+        Vector3 _lensLocal;     // centro de los cristales, en espacio local del visor
+        Vector3 _frontLocal;    // eje local hacia el que miran los cristales
+        float _frontDistLocal;  // de los cristales a la cara delantera del visor (local)
+        Vector3 _topLocal;      // enganche de arriba (local)
+        float _drop;            // metros que baja el visor
+        float _startPitch;
+        Vector3 _playerFrom, _playerTo;
+        Quaternion _playerRotFrom, _playerRotTo;
+        CharacterController _playerCC;
+        Collider[] _colliders;
+
+        Transform _arm2, _arm3;     // tramos que se deslizan (si la cápsula tiene brazo)
+        Vector3 _arm2Rest, _arm3Rest;
+        Vector3 _slide;             // lo que sale el visor en horizontal
+
+        Transform _cable;
+        MeshRenderer _cableRenderer;
+        Vector3 _anchor;
+
+        RenderTexture _rt;
+        Material _mat;
+        float _fade;            // 0..1 negro encima de todo
+        float _static;          // 0..1 estática en la imagen VHS
+        float _viewStart;
+        int _savedMask;
+        bool _maskSaved;
+        Camera _headCam;
+        GUIStyle _style;
+
+        public bool IsWearing => _state != State.Idle;
+
+        // ------------------------------------------------------------------ montaje automático
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void AutoInstall()
+        {
+            if (FindAnyObjectByType<VisorVHS>(FindObjectsInactive.Include) != null) return;
+            var visor = FindVisorObject();
+            if (visor == null) return;
+            visor.AddComponent<VisorVHS>();
+            Debug.Log($"[Sinapsis] Visor VHS añadido en Play a '{visor.name}'. Usa el menú Sinapsis/Visor para guardarlo en la escena y mover la cámara exterior.");
+        }
+
+        /// <summary>Busca el objeto del visor: por nombre o por la malla "Visor".</summary>
+        public static GameObject FindVisorObject()
+        {
+            foreach (var mf in FindObjectsByType<MeshFilter>(FindObjectsInactive.Exclude))
+                if (mf.sharedMesh != null && mf.sharedMesh.name == "Visor") return mf.gameObject;
+            var go = GameObject.Find("Visor");
+            if (go != null && go.GetComponentInChildren<Renderer>() != null) return go;
+            return null;
+        }
+
+        /// <summary>Crea la cámara exterior delante de la cápsula, mirando hacia donde mira el jugador al empezar.</summary>
+        public static Camera CreateExteriorCamera(Transform player, Transform visor)
+        {
+            var capsule = GameObject.Find("Capsula");
+            Transform root = capsule != null ? capsule.transform : (visor != null && visor.parent != null ? visor.root : null);
+
+            Vector3 refPos = player != null ? player.position : (visor != null ? visor.position : Vector3.zero);
+            Vector3 fwd = player != null ? player.forward : Vector3.forward;
+            fwd.y = 0f;
+            if (fwd.sqrMagnitude < 1e-4f) fwd = Vector3.forward;
+            fwd.Normalize();
+
+            float eyeY = refPos.y + 1.65f;
+            var head = player != null ? player.GetComponentInChildren<Camera>() : null;
+            if (head != null) eyeY = head.transform.position.y;
+
+            Vector3 pos;
+            Vector3 dir;
+            if (root != null && TryBounds(root, out var b))
+            {
+                // Eje largo de la cápsula, con el sentido hacia el que mira el jugador
+                Vector3 axis = b.size.z >= b.size.x ? Vector3.forward : Vector3.right;
+                if (Vector3.Dot(axis, fwd) < 0f) axis = -axis;
+                float extent = Mathf.Abs(Vector3.Dot(b.extents, axis));
+                pos = new Vector3(b.center.x, eyeY, b.center.z) + axis * (extent + 0.4f);
+                dir = axis;
+            }
+            else
+            {
+                pos = new Vector3(refPos.x, eyeY, refPos.z) + fwd * 4f;
+                dir = fwd;
+            }
+
+            var go = new GameObject("CamaraExterior");
+            go.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(dir, Vector3.up));
+            if (root != null) go.transform.SetParent(root, true);
+            var cam = go.AddComponent<Camera>();
+            var main = head != null ? head : Camera.main;
+            if (main != null) cam.CopyFrom(main);
+            cam.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(dir, Vector3.up));
+            cam.targetTexture = null;
+            cam.nearClipPlane = 0.1f;
+            cam.fieldOfView = 70f;
+            cam.depth = -10f;
+            cam.enabled = false;
+            var data = cam.GetUniversalAdditionalCameraData();
+            if (main != null)
+            {
+                var mainData = main.GetUniversalAdditionalCameraData();
+                data.renderPostProcessing = mainData.renderPostProcessing;
+                data.antialiasing = mainData.antialiasing;
+            }
+            return cam;
+        }
+
+        static bool TryBounds(Transform root, out Bounds b)
+        {
+            b = default;
+            var rs = root.GetComponentsInChildren<Renderer>();
+            bool any = false;
+            foreach (var r in rs)
+            {
+                if (r.GetComponentInParent<VisorVHS>() != null) continue;
+                if (!any) { b = r.bounds; any = true; }
+                else b.Encapsulate(r.bounds);
+            }
+            return any;
+        }
+
+        // ------------------------------------------------------------------ ciclo de vida
+
+        void Start()
+        {
+            if (player == null) player = FindAnyObjectByType<FirstPersonPlayer>();
+            if (head == null && player != null) head = player.head;
+            if (head == null && Camera.main != null) head = Camera.main.transform;
+            if (head != null) _headCam = head.GetComponent<Camera>();
+
+            if (exteriorCamera == null)
+            {
+                var existing = GameObject.Find("CamaraExterior");
+                if (existing != null) exteriorCamera = existing.GetComponent<Camera>();
+                if (exteriorCamera == null) exteriorCamera = CreateExteriorCamera(player != null ? player.transform : null, transform);
+            }
+            exteriorCamera.enabled = false;
+
+            if (vhsShader == null) vhsShader = Shader.Find("Sinapsis/VHS Blanco y Negro");
+            if (vhsShader != null) _mat = new Material(vhsShader) { hideFlags = HideFlags.DontSave };
+            else Debug.LogWarning("[Sinapsis] No encuentro el shader 'Sinapsis/VHS Blanco y Negro'.");
+
+            _restPos = transform.position;
+            _restRot = transform.rotation;
+            _colliders = GetComponentsInChildren<Collider>();
+            _playerCC = player != null ? player.GetComponent<CharacterController>() : null;
+            FindLens();
+            FindArm();
+            BuildCable();
+        }
+
+        /// <summary>Busca el brazo de la caja de la pared y calcula cuánto tiene que salir.</summary>
+        void FindArm()
+        {
+            _slide = Vector3.zero;
+            var fixedArm = GameObject.Find("Visor_Brazo_1");
+            var a2 = GameObject.Find("Visor_Brazo_2");
+            var a3 = GameObject.Find("Visor_Brazo_3");
+            if (fixedArm == null || a2 == null || a3 == null) return;
+            var r1 = fixedArm.GetComponent<Renderer>();
+            var r3 = a3.GetComponent<Renderer>();
+            if (r1 == null || r3 == null) return;
+
+            // Hacia fuera de la pared, siguiendo el brazo
+            Vector3 dir = r3.bounds.center - r1.bounds.center;
+            dir = Mathf.Abs(dir.x) >= Mathf.Abs(dir.z) ? new Vector3(Mathf.Sign(dir.x), 0f, 0f) : new Vector3(0f, 0f, Mathf.Sign(dir.z));
+            float dist = armExtension;
+            if (dist <= 0f)
+            {
+                var capsule = GameObject.Find("Capsula");
+                if (capsule == null || !TryBounds(capsule.transform, out var b)) return;
+                dist = Vector3.Dot(b.center - transform.TransformPoint(_lensLocal), dir);
+            }
+            if (dist <= 0.01f) return;
+            _arm2 = a2.transform;
+            _arm3 = a3.transform;
+            _arm2Rest = _arm2.position;
+            _arm3Rest = _arm3.position;
+            _slide = dir * dist;
+        }
+
+        /// <summary>
+        /// Mide el visor en su malla: centro de los cristales (material "Cristal"), hacia qué eje local
+        /// miran, cuánto sobresale la parte delantera y dónde está el enganche de arriba.
+        /// </summary>
+        void FindLens()
+        {
+            var mf = GetComponent<MeshFilter>();
+            var mr = GetComponent<MeshRenderer>();
+            _lensLocal = Vector3.zero;
+            _frontLocal = Vector3.forward;
+            _frontDistLocal = 0.1f;
+            _topLocal = Vector3.zero;
+            if (mf == null || mf.sharedMesh == null) return;
+            var mesh = mf.sharedMesh;
+            Bounds mb = mesh.bounds;
+            Bounds lb = mb;
+            if (mr != null)
+            {
+                var mats = mr.sharedMaterials;
+                for (int i = 0; i < mesh.subMeshCount && i < mats.Length; i++)
+                    if (mats[i] != null && mats[i].name.ToLowerInvariant().Contains("cristal"))
+                    {
+                        lb = mesh.GetSubMesh(i).bounds;
+                        break;
+                    }
+            }
+            _lensLocal = lb.center;
+
+            // Eje "arriba" del visor = el eje local que apunta más hacia arriba en el mundo
+            Vector3 upLocal = BestAxis(Vector3.up, Vector3.zero);
+            // Eje "delante" = hacia donde están desplazados los cristales respecto al centro del visor
+            Vector3 d = lb.center - mb.center;
+            d -= Vector3.Scale(d, Abs(upLocal));
+            Vector3 front = Mathf.Abs(d.x) >= Mathf.Abs(d.y) && Mathf.Abs(d.x) >= Mathf.Abs(d.z) ? new Vector3(Mathf.Sign(d.x), 0, 0)
+                          : Mathf.Abs(d.y) >= Mathf.Abs(d.z) ? new Vector3(0, Mathf.Sign(d.y), 0)
+                          : new Vector3(0, 0, Mathf.Sign(d.z));
+            if (d.sqrMagnitude < 1e-8f) front = BestAxis(Flat(-transform.forward), upLocal); // sin datos: se adivina
+            _frontLocal = front;
+            _frontDistLocal = Mathf.Abs(Vector3.Dot(mb.center + Vector3.Scale(mb.extents, front) - lb.center, front));
+            _topLocal = mb.center + Vector3.Scale(mb.extents, upLocal);
+        }
+
+        static Vector3 Abs(Vector3 v) => new Vector3(Mathf.Abs(v.x), Mathf.Abs(v.y), Mathf.Abs(v.z));
+        static Vector3 Flat(Vector3 v) { v.y = 0f; return v.sqrMagnitude > 1e-6f ? v.normalized : Vector3.forward; }
+
+        /// <summary>Cable del que cuelga el visor: un cilindro que se estira desde el enganche al bajar.</summary>
+        void BuildCable()
+        {
+            _anchor = transform.TransformPoint(_topLocal);
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            go.name = "CableVisor";
+            Destroy(go.GetComponent<Collider>());
+            go.transform.SetParent(transform.parent, true);
+            _cableRenderer = go.GetComponent<MeshRenderer>();
+            _cableRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.TwoSided;
+            Material m = cableMaterial;
+            if (m == null)
+            {
+                var mr = GetComponent<MeshRenderer>();
+                if (mr != null)
+                    foreach (var vm in mr.sharedMaterials)
+                        if (vm != null && vm.name.ToLowerInvariant().Contains("conector")) { m = vm; break; }
+                if (m == null && mr != null) m = mr.sharedMaterial;
+            }
+            if (m != null) _cableRenderer.sharedMaterial = m;
+            _cable = go.transform;
+            UpdateCable();
+        }
+
+        void UpdateCable()
+        {
+            if (_cable == null) return;
+            Vector3 top = transform.TransformPoint(_topLocal);
+            float len = _anchor.y - top.y;
+            bool show = len > 0.005f;
+            _cableRenderer.enabled = show;
+            if (!show) return;
+            // Un poco de solape por arriba para que no se vea el hueco con el poste
+            Vector3 a = new Vector3(top.x, _anchor.y + cableOverlap, top.z);
+            Vector3 mid = (a + top) * 0.5f;
+            float h = a.y - top.y;
+            _cable.SetPositionAndRotation(mid, Quaternion.identity);
+            Vector3 ps = _cable.parent != null ? _cable.parent.lossyScale : Vector3.one;
+            _cable.localScale = new Vector3(cableRadius * 2f / ps.x, h * 0.5f / ps.y, cableRadius * 2f / ps.z);
+        }
+
+        void OnDestroy()
+        {
+            if (_rt != null) { _rt.Release(); Destroy(_rt); }
+            if (_mat != null) Destroy(_mat);
+            if (_cable != null) Destroy(_cable.gameObject);
+        }
+
+        void Update()
+        {
+            if (head == null || exteriorCamera == null) return;
+            var kb = Keyboard.current;
+            var pad = Gamepad.current;
+            bool pressed = (kb != null && kb.eKey.wasPressedThisFrame) || (pad != null && pad.buttonWest.wasPressedThisFrame);
+            float dt = Time.deltaTime;
+
+            switch (_state)
+            {
+                case State.Idle:
+                    if (pressed && ReferenceEquals(Interaccion.Focus, this) && Interaccion.TryUse()) BeginPutOn();
+                    break;
+
+                case State.PuttingOn:
+                {
+                    _t += dt / Mathf.Max(0.01f, putOnDuration);
+                    PlaceVisor(Periscope(_t));
+                    // El jugador se coloca delante de los cristales durante la primera parte de la bajada
+                    float pk = Smooth(_t / 0.6f);
+                    if (player != null)
+                    {
+                        player.transform.SetPositionAndRotation(Vector3.Lerp(_playerFrom, _playerTo, pk), Quaternion.Slerp(_playerRotFrom, _playerRotTo, pk));
+                        player.Pitch = Mathf.Lerp(_startPitch, 0f, pk);
+                    }
+                    _fade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.8f, 1f, _t));
+                    if (_t >= 1f) EnterCamera();
+                    break;
+                }
+
+                case State.StaticIn:
+                    _t += dt / Mathf.Max(0.01f, staticDuration);
+                    _fade = 1f - Mathf.Clamp01(_t * 4f);
+                    _static = 1f - Smooth(_t);
+                    if (_t >= 1f) { _state = State.Viewing; _static = 0f; _fade = 0f; }
+                    break;
+
+                case State.Viewing:
+                    if (pressed && Interaccion.TryUse()) { _state = State.StaticOut; _t = 0f; }
+                    break;
+
+                case State.StaticOut:
+                    _t += dt / Mathf.Max(0.01f, staticDuration * 0.7f);
+                    _static = Smooth(Mathf.Clamp01(_t * 1.5f));
+                    _fade = Mathf.InverseLerp(0.6f, 1f, _t);
+                    if (_t >= 1f) ExitCamera();
+                    break;
+
+                case State.TakingOff:
+                {
+                    _t += dt / Mathf.Max(0.01f, takeOffDuration);
+                    PlaceVisor(1f - Periscope(_t));
+                    _fade = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(_t * 3f));
+                    if (_t >= 1f) Finish();
+                    break;
+                }
+            }
+        }
+
+        static float Smooth(float t) { t = Mathf.Clamp01(t); return t * t * (3f - 2f * t); }
+
+        /// <summary>Curva de periscopio: arranca y frena pesado, con un pequeño rebote al llegar al tope.</summary>
+        float Periscope(float t)
+        {
+            t = Mathf.Clamp01(t);
+            float k = Smooth(t);
+            float settle = Mathf.InverseLerp(0.82f, 1f, t);
+            return k + Mathf.Sin(settle * Mathf.PI) * endBounce;
+        }
+
+        void OnEnable() => Interaccion.Add(this);
+
+        /// <summary>Ángulo con el que miras el visor, si está a mano y libre (si no, infinito).</summary>
+        public float FocusScore()
+        {
+            if (_state != State.Idle || head == null || !InRange()) return float.PositiveInfinity;
+            if (player != null && !player.controlsEnabled) return float.PositiveInfinity;
+            return Vector3.Angle(head.forward, transform.TransformPoint(_lensLocal) - head.position);
+        }
+
+        bool InRange()
+        {
+            Vector3 lens = transform.TransformPoint(_lensLocal);
+            Vector3 to = lens - head.position;
+            if (to.magnitude > interactDistance) return false;
+            return Vector3.Angle(head.forward, to) <= lookAngle;
+        }
+
+        // ------------------------------------------------------------------ ponerse / quitarse
+
+        void BeginPutOn()
+        {
+            _state = State.PuttingOn;
+            _t = 0f;
+            _restPos = transform.position;
+            _restRot = transform.rotation;
+            SetColliders(false);
+
+            // El visor baja en vertical hasta que los cristales quedan a la altura de los ojos
+            Vector3 lens = transform.TransformPoint(_lensLocal);
+            _drop = lens.y - head.position.y;
+            if (_arm3 != null) _drop = Mathf.Max(0f, _drop); // colgado del brazo no puede subir
+
+            // Los ojos acaban justo delante de los cristales, mirando hacia ellos
+            Vector3 front = Flat(transform.TransformDirection(_frontLocal));
+            float frontDist = transform.TransformVector(_frontLocal * _frontDistLocal).magnitude;
+            float near = _headCam != null ? _headCam.nearClipPlane : 0.05f;
+            Vector3 eye = new Vector3(lens.x, head.position.y, lens.z) + _slide + front * (frontDist + near + eyeGap);
+
+            if (player != null)
+            {
+                player.controlsEnabled = false;
+                _startPitch = player.Pitch;
+                if (_playerCC != null) _playerCC.enabled = false; // para poder mover al jugador a mano
+                _playerFrom = player.transform.position;
+                _playerRotFrom = player.transform.rotation;
+                Vector3 delta = eye - head.position;
+                delta.y = 0f;
+                _playerTo = _playerFrom + delta;
+                _playerRotTo = Quaternion.LookRotation(-front, Vector3.up);
+            }
+        }
+
+        /// <summary>Eje local (±X, ±Y, ±Z) del visor más alineado con una dirección del mundo.</summary>
+        Vector3 BestAxis(Vector3 worldDir, Vector3 exclude)
+        {
+            Vector3[] axes = { Vector3.right, Vector3.left, Vector3.up, Vector3.down, Vector3.forward, Vector3.back };
+            Vector3 best = Vector3.forward;
+            float bestDot = float.NegativeInfinity;
+            foreach (var a in axes)
+            {
+                if (exclude != Vector3.zero && Mathf.Abs(Vector3.Dot(a, exclude)) > 0.5f) continue;
+                float d = Vector3.Dot(transform.rotation * a, worldDir);
+                if (d > bestDot) { bestDot = d; best = a; }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// k = 0: en su sitio; k = 1: delante de los ojos. Sin brazo solo baja; con brazo, primero sale de la
+        /// pared (los tramos se estiran) y después baja.
+        /// </summary>
+        void PlaceVisor(float k)
+        {
+            Vector3 side = Vector3.zero;
+            float down = k;
+            if (_arm3 != null)
+            {
+                side = _slide * Smooth(k / 0.75f);
+                down = Mathf.Max(0f, (k - 0.6f) / 0.4f);
+                _arm2.position = _arm2Rest + side * 0.5f;
+                _arm3.position = _arm3Rest + side;
+            }
+            transform.SetPositionAndRotation(_restPos + side + Vector3.down * (_drop * down), _restRot);
+            UpdateCable();
+        }
+
+        void EnterCamera()
+        {
+            _state = State.StaticIn;
+            _t = 0f;
+            _fade = 1f;
+            _static = 1f;
+            _viewStart = Time.time;
+            EnsureRT();
+            exteriorCamera.targetTexture = _rt;
+            exteriorCamera.enabled = true;
+            // La cámara del jugador deja de dibujar la escena (la tapa la imagen VHS)
+            if (_headCam != null && !_maskSaved) { _savedMask = _headCam.cullingMask; _maskSaved = true; _headCam.cullingMask = 0; }
+        }
+
+        void ExitCamera()
+        {
+            exteriorCamera.enabled = false;
+            exteriorCamera.targetTexture = null;
+            RestoreHeadCamera();
+            _state = State.TakingOff;
+            _t = 0f;
+            _fade = 1f;
+            _static = 0f;
+        }
+
+        void Finish()
+        {
+            PlaceVisor(0f);
+            SetColliders(true);
+            if (_playerCC != null) _playerCC.enabled = true;
+            if (player != null) player.controlsEnabled = true;
+            _state = State.Idle;
+            _fade = 0f;
+        }
+
+        /// <summary>Devuelve la cámara del jugador a la normal (lo que ve, y que vuelva a pintar en pantalla).</summary>
+        void RestoreHeadCamera()
+        {
+            if (_headCam != null && _maskSaved) _headCam.cullingMask = _savedMask;
+            _maskSaved = false;
+        }
+
+        void OnDisable()
+        {
+            Interaccion.Remove(this);
+            // Si se desactiva con el visor puesto, que no se quede la cámara exterior ni el jugador bloqueado
+            if (_state == State.Idle) return;
+            if (exteriorCamera != null) { exteriorCamera.enabled = false; exteriorCamera.targetTexture = null; }
+            RestoreHeadCamera();
+            if (_state != State.Idle) Finish();
+        }
+
+        void SetColliders(bool on)
+        {
+            if (_colliders == null) return;
+            foreach (var c in _colliders) if (c != null) c.enabled = on;
+        }
+
+        void EnsureRT()
+        {
+            int h = Mathf.Max(64, verticalResolution);
+            int w = Mathf.Max(64, Mathf.RoundToInt(h * Mathf.Max(0.5f, feedAspect)));
+            if (_rt != null && _rt.width == w && _rt.height == h) return;
+            if (_rt != null) { exteriorCamera.targetTexture = null; _rt.Release(); Destroy(_rt); }
+            _rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32)
+            {
+                name = "VisorVHS",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+                hideFlags = HideFlags.DontSave,
+            };
+            _rt.Create();
+        }
+
+        // ------------------------------------------------------------------ dibujo
+
+        void OnGUI()
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            GUI.depth = -1000;
+            var full = new Rect(0, 0, Screen.width, Screen.height);
+            if (_style == null) _style = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold };
+            _style.fontSize = Mathf.Max(12, Mathf.RoundToInt(Screen.height * 0.042f));
+
+            bool showFeed = _state == State.StaticIn || _state == State.Viewing || _state == State.StaticOut;
+            if (showFeed && _rt != null)
+            {
+                // Fondo negro y la imagen 4:3 centrada (como el visor de una cámara antigua)
+                var bg = GUI.color;
+                GUI.color = Color.black;
+                GUI.DrawTexture(full, Texture2D.whiteTexture);
+                GUI.color = bg;
+                var feed = FeedRect();
+                if (_mat != null)
+                {
+                    _mat.SetFloat("_Contrast", contrast);
+                    _mat.SetFloat("_Brightness", brightness);
+                    _mat.SetFloat("_Noise", noise);
+                    _mat.SetFloat("_Scanlines", scanlines);
+                    _mat.SetFloat("_Jitter", jitter);
+                    _mat.SetFloat("_Tracking", tracking);
+                    _mat.SetFloat("_Vignette", vignette);
+                    _mat.SetFloat("_Blur", blur);
+                    _mat.SetFloat("_Static", _static);
+                    _mat.SetFloat("_Aspect", feed.width / Mathf.Max(1f, feed.height));
+                    _mat.SetFloat("_Corner", feedCorner);
+                    _mat.SetFloat("_Frame", feedFrame);
+                    _mat.SetFloat("_FramePx", 1f / Mathf.Max(1f, feed.height));
+                    Graphics.DrawTexture(feed, _rt, _mat);
+                }
+                else GUI.DrawTexture(feed, _rt);
+                DrawOsd(feed);
+            }
+
+            if (_fade > 0.001f)
+            {
+                var c = GUI.color;
+                GUI.color = new Color(0f, 0f, 0f, _fade);
+                GUI.DrawTexture(full, Texture2D.whiteTexture);
+                GUI.color = c;
+            }
+
+            if (_state == State.Idle && head != null && ReferenceEquals(Interaccion.Focus, this))
+                Label(new Rect(0, Screen.height * 0.62f, Screen.width, Screen.height * 0.08f), "[E]  Ponerse el visor", TextAnchor.MiddleCenter, 0.85f, 0.6f);
+            else if (_state == State.Viewing)
+            {
+                var f = FeedRect();
+                Label(new Rect(f.x, f.yMax - f.height * 0.13f, f.width, f.height * 0.07f), "[E]  QUITAR VISOR", TextAnchor.LowerCenter, 0.5f, 0.45f);
+            }
+        }
+
+        /// <summary>Rectángulo de la imagen de la cámara: la mayor caja con la proporción pedida, centrada, con margen.</summary>
+        Rect FeedRect()
+        {
+            float a = Mathf.Max(0.5f, feedAspect);
+            float pad = Screen.height * feedMargin;
+            float h = Screen.height - pad * 2f;
+            float w = h * a;
+            if (w > Screen.width - pad * 2f) { w = Screen.width - pad * 2f; h = w / a; }
+            return new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
+        }
+
+        void DrawOsd(Rect f)
+        {
+            float m = f.height * 0.06f;
+            float lineH = f.height * 0.07f;
+            float halfW = f.width * 0.5f;
+            float t = Time.time - _viewStart;
+            bool blink = Mathf.Repeat(Time.time, 1f) < 0.6f;
+
+            // Punto rojo de grabación (es lo único con color: lo pinta la cámara encima de la imagen)
+            if (blink)
+            {
+                float d = f.height * recDotSize;
+                float off = f.height * 0.058f;
+                var c = GUI.color;
+                GUI.color = recDotColor;
+                GUI.DrawTexture(new Rect(f.x + off, f.y + off, d, d), DotTexture());
+                GUI.color = c;
+            }
+            if (!showOsdText) return;
+
+            Label(new Rect(f.x + m + f.height * recDotSize * 1.3f, f.y + m, halfW, lineH), "REC", TextAnchor.UpperLeft, 0.9f, 1f);
+            Label(new Rect(f.x + halfW - m, f.y + m, halfW, lineH), cameraLabel, TextAnchor.UpperRight, 0.9f, 1f);
+            int frames = Mathf.FloorToInt(t * 25f);
+            string tc = $"{frames / 90000 % 24:00}:{frames / 1500 % 60:00}:{frames / 25 % 60:00}:{frames % 25:00}";
+            Label(new Rect(f.x + m, f.yMax - m - lineH, halfW, lineH), tc, TextAnchor.LowerLeft, 0.9f, 1f);
+            Label(new Rect(f.x + halfW - m, f.yMax - m - lineH, halfW, lineH), "SP  ►", TextAnchor.LowerRight, 0.9f, 1f);
+        }
+
+        void Label(Rect r, string text, TextAnchor anchor, float alpha, float scale)
+        {
+            int size = _style.fontSize;
+            _style.fontSize = Mathf.Max(10, Mathf.RoundToInt(size * scale));
+            _style.alignment = anchor;
+            var c = GUI.color;
+            // Sombra + texto, con un leve temblor horizontal de cinta
+            float jx = (Mathf.PerlinNoise(Time.time * 7f, r.y) - 0.5f) * 2f;
+            GUI.color = new Color(0f, 0f, 0f, alpha * 0.8f);
+            GUI.Label(new Rect(r.x + 2 + jx, r.y + 2, r.width, r.height), text, _style);
+            GUI.color = new Color(0.92f, 0.92f, 0.92f, alpha);
+            GUI.Label(new Rect(r.x + jx, r.y, r.width, r.height), text, _style);
+            GUI.color = c;
+            _style.fontSize = size;
+        }
+    }
+}

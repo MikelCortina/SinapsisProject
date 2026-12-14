@@ -1,0 +1,52 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1b0bd1f248f0f5e4b8c3b9e484a41ae3, type: 3}
+  m_Name: Sujeto_12_Insomnio
+  m_EditorClassIdentifier: Assembly-CSharp::Sinapsis.InfiernoPsique
+  label: "Sujeto 12 - Privaci\xF3n de sue\xF1o"
+  code: S12
+  regionWeight: 1
+  density: 0.8
+  widthScale: 1.35
+  heightScale: 0.95
+  archetypes:
+  - archetype: 2
+    weight: 4
+  - archetype: 5
+    weight: 2
+  - archetype: 1
+    weight: 2
+  - archetype: 7
+    weight: 1
+  - archetype: 0
+    weight: 1
+  repetition: 0.995
+  decay: 0
+  bridgeChance: 0.15
+  cableChance: 0.05
+  blocks:
+  - block: {fileID: 11400000, guid: 2128587de8bfbb4448d40a5edd9da6ea, type: 2}
+    weight: 1
+  - block: {fileID: 11400000, guid: c3831616dce72014d837fbc1d0a857b2, type: 2}
+    weight: 4
+  - block: {fileID: 11400000, guid: b08afb8f29600284a8aeff31874c30cc, type: 2}
+    weight: 2
+  - block: {fileID: 11400000, guid: 43fab27940aabe5409acf0bca469a35c, type: 2}
+    weight: 2
+  - block: {fileID: 11400000, guid: 0758276d9dbaa49419c8e7b7719a36e2, type: 2}
+    weight: 1
+  - block: {fileID: 11400000, guid: a5a04dc1b5817834ebe77570412988d4, type: 2}
+    weight: 1
+  - block: {fileID: 11400000, guid: 644ad7f4f1fcb074ca44a407055e2127, type: 2}
+    weight: 1
+  - block: {fileID: 11400000, guid: 6299a54452a90d04fb4be51a166c5e27, type: 2}
+    weight: 1

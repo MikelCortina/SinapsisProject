@@ -1,0 +1,80 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1b0bd1f248f0f5e4b8c3b9e484a41ae3, type: 3}
+  m_Name: Sin_Senal
+  m_EditorClassIdentifier: Assembly-CSharp::Sinapsis.InfiernoPsique
+  label: "Sin se\xF1al"
+  code: S00
+  regionWeight: 1
+  density: 1
+  widthScale: 1
+  heightScale: 1
+  archetypes:
+  - archetype: 0
+    weight: 2
+  - archetype: 1
+    weight: 2
+  - archetype: 2
+    weight: 1
+  - archetype: 3
+    weight: 2
+  - archetype: 4
+    weight: 1
+  - archetype: 5
+    weight: 1
+  - archetype: 6
+    weight: 1
+  - archetype: 7
+    weight: 1
+  repetition: 0.85
+  decay: 0.15
+  bridgeChance: 0.3
+  cableChance: 0.3
+  blocks:
+  - block: {fileID: 11400000, guid: 2128587de8bfbb4448d40a5edd9da6ea, type: 2}
+    weight: 5
+  - block: {fileID: 11400000, guid: c3831616dce72014d837fbc1d0a857b2, type: 2}
+    weight: 1
+  - block: {fileID: 11400000, guid: b08afb8f29600284a8aeff31874c30cc, type: 2}
+    weight: 1
+  - block: {fileID: 11400000, guid: 0758276d9dbaa49419c8e7b7719a36e2, type: 2}
+    weight: 1.5
+  - block: {fileID: 11400000, guid: 43fab27940aabe5409acf0bca469a35c, type: 2}
+    weight: 1.5
+  - block: {fileID: 11400000, guid: 7a15ee68d8e425543952bf6fd1b6fff4, type: 2}
+    weight: 0.6
+  - block: {fileID: 11400000, guid: 97504f6e5bd2e7c4480f1c2860f6e8a9, type: 2}
+    weight: 1
+  - block: {fileID: 11400000, guid: d8583056229a46745a35ecd0ab3b3c4e, type: 2}
+    weight: 1
+  - block: {fileID: 11400000, guid: 32636f39f12f27c49a7c7d368885940c, type: 2}
+    weight: 0.5
+  - block: {fileID: 11400000, guid: af576d56b86e3c844b77232e0d965e62, type: 2}
+    weight: 0.3
+  - block: {fileID: 11400000, guid: a5a04dc1b5817834ebe77570412988d4, type: 2}
+    weight: 12
+  - block: {fileID: 11400000, guid: 644ad7f4f1fcb074ca44a407055e2127, type: 2}
+    weight: 3
+  - block: {fileID: 11400000, guid: e52ca55f106e7ff46b3a0579413ebed0, type: 2}
+    weight: 1
+  - block: {fileID: 11400000, guid: 0ae80b6c88159a9419e759d045f795d0, type: 2}
+    weight: 0.5
+  - block: {fileID: 11400000, guid: 72e88716fca50464d984e5891eb0cf83, type: 2}
+    weight: 0.25
+  - block: {fileID: 11400000, guid: 6299a54452a90d04fb4be51a166c5e27, type: 2}
+    weight: 10
+  - block: {fileID: 11400000, guid: 2bc3b0bb87524ae46b1ae575d0e2a5c0, type: 2}
+    weight: 1
+  - block: {fileID: 11400000, guid: 91ab98525b105ba4fbfa0384e1f96844, type: 2}
+    weight: 1.5
+  - block: {fileID: 11400000, guid: af7ce902dc2b92a4cb55de3892d22a81, type: 2}
+    weight: 1

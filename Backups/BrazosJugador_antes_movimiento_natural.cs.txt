@@ -1,0 +1,258 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Sinapsis
+{
+    /// <summary>
+    /// Brazos en primera persona del jugador. Normalmente no se ven: solo aparecen cuando algo de la cabina los usa
+    /// (ahora, el visor: pulsar su botón rojo y agarrar las gafas).
+    ///
+    /// Quien los usa llama cada frame a <see cref="Mano"/> diciendo dónde tiene que tocar la mano, hacia dónde van los
+    /// dedos y cuánto ha llegado (0 = escondida debajo de la vista, 1 = tocando). El brazo se dobla solo (IK de dos
+    /// huesos). Con las dos manos a 0, los brazos dejan de dibujarse.
+    ///
+    /// Modelo: Assets/Sinapsis/Resources/Brazos/Brazos.fbx (Blender/exportar_brazos.py). Se crean solos al usarlos.
+    /// </summary>
+    public class BrazosJugador : MonoBehaviour
+    {
+        public const string Recurso = "Brazos/Brazos";
+
+        /// <summary>Con qué parte de la mano se toca.</summary>
+        public enum Toque { PuntaIndice, Palma }
+
+        // Alturas del modelo (m): sus ojos, y dónde esperan las manos escondidas (respecto a los ojos)
+        const float AlturaOjos = 1.743f;
+        static readonly Vector3 Reposo = new Vector3(0.27f, -0.72f, 0.12f);
+        // Fotogramas de la animación "Poses" del FBX (segundos)
+        const float TAbierta = 10f / 30f, TApuntar = 20f / 30f, TAgarrar = 30f / 30f;
+        const float GrosorPalma = 0.022f;   // de los huesos a la piel de la palma
+        const float EstirarHombro = 0.22f;  // lo máximo que se adelanta el hombro si el brazo no llega
+
+        class Brazo
+        {
+            public float lado; // +1 derecho, -1 izquierdo
+            public Transform hombro, sup, ante, mano, punta, nudillo;
+            public Transform[] dedos;
+            public Quaternion[] abierta, apuntar, agarrar;
+            public float largoSup, largoAnte;
+            public Quaternion marcoSup, marcoAnte; // giro del hueso visto desde su marco (a lo largo del hueso + eje del codo)
+            public Quaternion anteAMano;           // giro de la mano respecto al antebrazo sin torcer la muñeca
+            public Quaternion marcoMano;           // marco (dedos, palma) en el espacio de la mano
+            public Vector3 palmaLocal;             // centro de la palma en el espacio de la mano
+
+            // Lo pedido en este frame
+            public Vector3 contacto, haciaDedos, haciaPalma;
+            public Toque toque;
+            public float peso, apunta, agarra;
+        }
+
+        Transform _cabeza, _cuerpo;
+        readonly Brazo[] _b = new Brazo[2];
+        Transform[] _huesos;
+        Vector3[] _posBase;
+        Quaternion[] _rotBase;
+        Renderer[] _mallas;
+
+        /// <summary>Esconde los brazos aunque las manos estén puestas (p. ej. mientras se ve la cámara exterior).</summary>
+        public bool Ocultos { get; set; }
+
+        /// <summary>Los brazos del jugador; la primera vez los crea. Null si falta el modelo.</summary>
+        public static BrazosJugador Crear(FirstPersonPlayer jugador, Transform cabeza)
+        {
+            if (jugador == null || cabeza == null) return null;
+            var ya = jugador.GetComponentInChildren<BrazosJugador>(true);
+            if (ya != null) return ya;
+            var modelo = Resources.Load<GameObject>(Recurso);
+            if (modelo == null)
+            {
+                Debug.LogWarning($"[Sinapsis] No encuentro los brazos (Resources/{Recurso}.fbx): el visor se usará sin manos.");
+                return null;
+            }
+            var go = Instantiate(modelo, jugador.transform);
+            go.name = "BrazosJugador";
+            var b = go.AddComponent<BrazosJugador>();
+            if (b.Preparar(jugador.transform, cabeza)) return b;
+            Debug.LogWarning("[Sinapsis] El modelo de los brazos no tiene los huesos esperados: el visor se usará sin manos.");
+            Destroy(go);
+            return null;
+        }
+
+        bool Preparar(Transform cuerpo, Transform cabeza)
+        {
+            _cuerpo = cuerpo;
+            _cabeza = cabeza;
+            // En su postura original para medir: los ejes del modelo coinciden con los del mundo
+            transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+
+            _mallas = GetComponentsInChildren<Renderer>(true);
+            foreach (var r in _mallas)
+            {
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; // unos brazos sueltos darían una sombra rara
+                if (r is SkinnedMeshRenderer s) s.updateWhenOffscreen = true;
+                r.enabled = false;
+            }
+
+            var todos = new Dictionary<string, Transform>();
+            foreach (var t in GetComponentsInChildren<Transform>(true)) todos[t.name] = t;
+            for (int i = 0; i < 2; i++)
+            {
+                string l = i == 0 ? ".R" : ".L";
+                var b = _b[i] = new Brazo { lado = i == 0 ? 1f : -1f };
+                if (!todos.TryGetValue("shoulder" + l, out b.hombro) || !todos.TryGetValue("upper_arm" + l, out b.sup) ||
+                    !todos.TryGetValue("forearm" + l, out b.ante) || !todos.TryGetValue("hand" + l, out b.mano) ||
+                    !todos.TryGetValue("f_index.03" + l + "_end", out b.punta) || !todos.TryGetValue("f_middle.01" + l, out b.nudillo) ||
+                    !todos.TryGetValue("f_index.01" + l, out var indice) || !todos.TryGetValue("f_pinky.01" + l, out var menique)) return false;
+
+                Vector3 s = b.sup.position, c = b.ante.position, m = b.mano.position;
+                b.largoSup = (c - s).magnitude;
+                b.largoAnte = (m - c).magnitude;
+                Vector3 eje = Vector3.Cross(c - s, m - c);
+                b.marcoSup = Quaternion.Inverse(Quaternion.LookRotation(c - s, eje)) * b.sup.rotation;
+                b.marcoAnte = Quaternion.Inverse(Quaternion.LookRotation(m - c, eje)) * b.ante.rotation;
+                b.anteAMano = Quaternion.Inverse(b.ante.rotation) * b.mano.rotation;
+
+                Vector3 dedos = b.nudillo.position - m;
+                Vector3 palma = Vector3.Cross(indice.position - m, menique.position - m).normalized * -b.lado;
+                b.marcoMano = Quaternion.Inverse(b.mano.rotation) * Quaternion.LookRotation(dedos, palma);
+                b.palmaLocal = b.mano.InverseTransformPoint(m + dedos * 0.8f + palma * GrosorPalma);
+
+                var lista = new List<Transform>();
+                foreach (var t in b.mano.GetComponentsInChildren<Transform>(true))
+                    if (t != b.mano && !t.name.EndsWith("_end")) lista.Add(t);
+                b.dedos = lista.ToArray();
+            }
+
+            _huesos = GetComponentsInChildren<Transform>(true);
+            _posBase = new Vector3[_huesos.Length];
+            _rotBase = new Quaternion[_huesos.Length];
+            for (int i = 0; i < _huesos.Length; i++) { _posBase[i] = _huesos[i].localPosition; _rotBase[i] = _huesos[i].localRotation; }
+
+            // Posturas de los dedos: se leen una vez de la animación y después ya no hace falta
+            var anim = GetComponentInChildren<Animation>(true);
+            AnimationClip clip = anim != null ? anim.clip : null;
+            if (clip == null && anim != null) foreach (AnimationState st in anim) { clip = st.clip; break; }
+            if (clip == null) return false;
+            foreach (var b in _b)
+            {
+                b.abierta = Leer(clip, anim.gameObject, TAbierta, b);
+                b.apuntar = Leer(clip, anim.gameObject, TApuntar, b);
+                b.agarrar = Leer(clip, anim.gameObject, TAgarrar, b);
+            }
+            Destroy(anim);
+            Restaurar();
+            return true;
+        }
+
+        static Quaternion[] Leer(AnimationClip clip, GameObject go, float t, Brazo b)
+        {
+            clip.SampleAnimation(go, t);
+            var r = new Quaternion[b.dedos.Length];
+            for (int i = 0; i < r.Length; i++) r[i] = b.dedos[i].localRotation;
+            return r;
+        }
+
+        void Restaurar()
+        {
+            for (int i = 1; i < _huesos.Length; i++) _huesos[i].SetLocalPositionAndRotation(_posBase[i], _rotBase[i]); // 0 = este objeto
+        }
+
+        /// <summary>
+        /// Coloca una mano (hay que llamarlo cada frame mientras cambie).
+        /// </summary>
+        /// <param name="derecha">Mano derecha o izquierda.</param>
+        /// <param name="toque">Con qué toca: la punta del índice o la palma.</param>
+        /// <param name="contacto">Punto del mundo que toca.</param>
+        /// <param name="haciaDedos">Hacia dónde apuntan los dedos (mundo).</param>
+        /// <param name="haciaPalma">Hacia dónde mira la palma (mundo).</param>
+        /// <param name="peso">0 = escondida debajo de la vista, 1 = tocando el punto.</param>
+        /// <param name="cerrar">0 = mano abierta, 1 = apuntando (índice) o agarrando (palma).</param>
+        public void Mano(bool derecha, Toque toque, Vector3 contacto, Vector3 haciaDedos, Vector3 haciaPalma, float peso, float cerrar)
+        {
+            var b = _b[derecha ? 0 : 1];
+            b.toque = toque;
+            b.contacto = contacto;
+            b.haciaDedos = haciaDedos;
+            b.haciaPalma = haciaPalma;
+            b.peso = Mathf.Clamp01(peso);
+            b.apunta = toque == Toque.PuntaIndice ? Mathf.Clamp01(cerrar) : 0f;
+            b.agarra = toque == Toque.Palma ? Mathf.Clamp01(cerrar) : 0f;
+        }
+
+        /// <summary>Manos fuera: los brazos dejan de verse.</summary>
+        public void Guardar() { _b[0].peso = _b[1].peso = 0f; }
+
+        /// <summary>Hombro de un brazo en el mundo, con el cuerpo donde está ahora.</summary>
+        public Vector3 Hombro(bool derecha)
+        {
+            ColocarCuerpo();
+            return _b[derecha ? 0 : 1].sup.position;
+        }
+
+        /// <summary>El tronco va debajo de la cabeza y gira con el jugador, pero no se inclina al mirar arriba o abajo.</summary>
+        void ColocarCuerpo()
+        {
+            Quaternion giro = Quaternion.Euler(0f, _cuerpo.eulerAngles.y, 0f);
+            transform.SetPositionAndRotation(_cabeza.position - giro * new Vector3(0f, AlturaOjos, 0f), giro);
+        }
+
+        void LateUpdate() => Actualizar();
+
+        public void Actualizar()
+        {
+            bool ver = !Ocultos && (_b[0].peso > 0.001f || _b[1].peso > 0.001f);
+            foreach (var r in _mallas) if (r.enabled != ver) r.enabled = ver;
+            if (!ver) return;
+            Restaurar();
+            ColocarCuerpo();
+            Doblar(_b[0]);
+            Doblar(_b[1]);
+        }
+
+        void Doblar(Brazo b)
+        {
+            for (int i = 0; i < b.dedos.Length; i++)
+                b.dedos[i].localRotation = Quaternion.Slerp(Quaternion.Slerp(b.abierta[i], b.apuntar[i], b.apunta), b.agarrar[i], b.agarra);
+
+            Quaternion cuerpo = transform.rotation;
+            // Escondida: debajo de la vista, con los dedos hacia delante y la palma un poco hacia dentro
+            Vector3 muneca = _cabeza.position + cuerpo * new Vector3(Reposo.x * b.lado, Reposo.y, Reposo.z);
+            Quaternion giro = Marco(b, cuerpo * new Vector3(-0.15f * b.lado, 0.35f, 1f), cuerpo * new Vector3(-0.6f * b.lado, -1f, 0f));
+            if (b.peso > 0f)
+            {
+                Quaternion fin = Marco(b, b.haciaDedos, b.haciaPalma);
+                Vector3 local = b.toque == Toque.PuntaIndice ? b.mano.InverseTransformPoint(b.punta.position) : b.palmaLocal;
+                Vector3 llega = b.contacto - fin * Vector3.Scale(local, b.mano.lossyScale);
+                muneca = Vector3.Lerp(muneca, llega, b.peso);
+                giro = Quaternion.Slerp(giro, fin, b.peso);
+            }
+
+            // Si el brazo no da, el hombro se adelanta un poco
+            Vector3 s = b.sup.position;
+            float maximo = (b.largoSup + b.largoAnte) * 0.985f;
+            float falta = (muneca - s).magnitude - maximo;
+            if (falta > 0f) { b.hombro.position += (muneca - s).normalized * Mathf.Min(falta, EstirarHombro); s = b.sup.position; }
+
+            // Codo: hacia abajo y hacia fuera
+            Vector3 hacia = muneca - s;
+            float d = Mathf.Clamp(hacia.magnitude, Mathf.Abs(b.largoSup - b.largoAnte) * 1.02f + 0.001f, maximo);
+            Vector3 dir = hacia.normalized;
+            Vector3 polo = Vector3.ProjectOnPlane(cuerpo * new Vector3(0.55f * b.lado, -1f, -0.15f), dir).normalized;
+            float x = (d * d + b.largoSup * b.largoSup - b.largoAnte * b.largoAnte) / (2f * d);
+            float y = Mathf.Sqrt(Mathf.Max(0f, b.largoSup * b.largoSup - x * x));
+            Vector3 codo = s + dir * x + polo * y, fin2 = s + dir * d;
+            Vector3 eje = Vector3.Cross(codo - s, fin2 - codo);
+            b.sup.rotation = Quaternion.LookRotation(codo - s, eje) * b.marcoSup;
+            b.ante.rotation = Quaternion.LookRotation(fin2 - codo, eje) * b.marcoAnte;
+
+            // La mano gira como se pide; el antebrazo acompaña la mitad del giro para no estrangular la muñeca
+            Vector3 largo = (fin2 - codo).normalized;
+            Quaternion extra = giro * Quaternion.Inverse(b.ante.rotation * b.anteAMano);
+            float torsion = 2f * Mathf.Atan2(Vector3.Dot(new Vector3(extra.x, extra.y, extra.z), largo), extra.w) * Mathf.Rad2Deg;
+            torsion = Mathf.DeltaAngle(0f, torsion);
+            b.ante.rotation = Quaternion.AngleAxis(torsion * 0.5f, largo) * b.ante.rotation;
+            b.mano.rotation = giro;
+        }
+
+        static Quaternion Marco(Brazo b, Vector3 dedos, Vector3 palma) => Quaternion.LookRotation(dedos, palma) * Quaternion.Inverse(b.marcoMano);
+    }
+}

@@ -1,0 +1,77 @@
+# Unity (basado en la plantilla oficial github/gitignore)
+.utmp/
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+*.log
+
+# Capturas de memoria y grabaciones del Profiler / Recorder
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# Los .meta de Assets nunca se ignoran
+!/[Aa]ssets/**/*.meta
+
+# Plugins y herramientas locales
+/[Aa]ssets/Plugins/Editor/JetBrains*
+/[Aa]ssets/AssetStoreTools*
+
+# IDEs
+.vs/
+.idea/
+.gradle/
+ExportedObj/
+.consulo/
+*.csproj
+*.unityproj
+*.sln
+*.slnx
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+
+# Informes de error
+sysinfo.txt
+mono_crash.*
+
+# Builds
+*.apk
+*.aab
+*.unitypackage
+*.unitypackage.meta
+*.app
+crashlytics-build.properties
+
+# Addressables
+/[Aa]ssets/[Aa]ddressable[Aa]ssets[Dd]ata/*/*.bin*
+/[Aa]ssets/[Ss]treamingAssets/aa.meta
+/[Aa]ssets/[Ss]treamingAssets/aa/*
+
+# Escenas temporales del Test Runner
+/[Aa]ssets/[Ii]nit[Tt]est[Ss]cene*.unity*
+
+# Blender / Python
+__pycache__/
+*.pyc
+*.blend[0-9]
+*.blend[0-9][0-9]
+
+# Sistema
+.DS_Store
+Thumbs.db
+Desktop.ini
